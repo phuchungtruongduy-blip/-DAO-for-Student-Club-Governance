@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Simple DAO Governance</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.11.1/ethers.umd.min.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 820px; margin: 30px auto; padding: 0 15px; background: #f4f6f9; }
+    .card { background: #fff; padding: 20px; border-radius: 8px; margin-bottom: 20px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+    input, button { padding: 10px; margin: 5px 0; width: 100%; box-sizing: border-box; }
+    button { background: #2563eb; color: #fff; border: none; cursor: pointer; font-weight: bold; border-radius: 4px; }
+    button:hover { background: #1d4ed8; }
+    .btn-yes { background: #16a34a; width: 32%; }
+    .btn-no { background: #dc2626; width: 32%; }
+    .btn-exec { background: #d97706; width: 32%; }
+    .prop-item { border-bottom: 1px solid #ddd; padding: 15px 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>SimpleDAO Treasury Governance</h2>
+    <button onclick="connectWallet()">Connect MetaMask (Ganache)</button>
+    <p id="walletInfo">Status: Not connected</p>
+    <p id="treasuryInfo">Treasury Balance: - ETH | Your GOV Balance: - GOV</p>
+  </div>
+
+  <div class="card">
+    <h3>Create Spending Proposal</h3>
+    <input id="recipient" placeholder="Recipient Address (0x...)" />
+    <input id="amount" type="number" step="0.01" placeholder="Amount in ETH (e.g. 2)" />
+    <input id="desc" placeholder="Proposal Description" />
+    <button onclick="createProposal()">Submit Proposal</button>
+  </div>
+
+  <div class="card">
+    <h3>Active & Past Proposals</h3>
+    <button onclick="loadProposals()" style="background:#4b5563;">Refresh Proposals</button>
+    <div id="proposalsList"></div>
+  </div>
+
+  <script>
+    const DAO_ADDRESS = "0x979C3758706FA266b70716bC23cB2C4F934C3281";
+    const TOKEN_ADDRESS = "0x69B83504FC971e40531762613A6b30D9DD18FFF6";
+
+    const DAO_ABI = [
+      "function proposalCount() view returns (uint256)",
+      "function proposals(uint256) view returns (address recipient, uint48 deadline, bool executed, uint256 amount, uint256 yesVotes, uint256 noVotes, string description)",
+      "function createProposal(address _recipient, uint256 _amount, string _description) returns (uint256)",
+      "function vote(uint256 _proposalId, bool _support)",
+      "function executeProposal(uint256 _proposalId)"
+    ];
+    const TOKEN_ABI = ["function balanceOf(address) view returns (uint256)"];
+
+    let provider, signer, daoContract, tokenContract;
+
+    async function connectWallet() {
+      if (!window.ethereum) return alert("Please install MetaMask and open via http://localhost!");
+      provider = new ethers.BrowserProvider(window.ethereum);
+      signer = await provider.getSigner();
+      const addr = await signer.getAddress();
+
+      daoContract = new ethers.Contract(DAO_ADDRESS, DAO_ABI, signer);
+      tokenContract = new ethers.Contract(TOKEN_ADDRESS, TOKEN_ABI, provider);
+
+      const treasuryBal = await provider.getBalance(DAO_ADDRESS);
+      const govBal = await tokenContract.balanceOf(addr);
+
+      document.getElementById("walletInfo").innerText = `Connected: ${addr}`;
+      document.getElementById("treasuryInfo").innerText =
+        `Treasury: ${ethers.formatEther(treasuryBal)} ETH | Your GOV: ${ethers.formatEther(govBal)} GOV`;
+      loadProposals();
+    }
+
+    async function createProposal() {
+      try {
+        const rec = document.getElementById("recipient").value;
+        const amt = ethers.parseEther(document.getElementById("amount").value);
+        const desc = document.getElementById("desc").value;
+        const tx = await daoContract.createProposal(rec, amt, desc);
+        await tx.wait();
+        alert("Proposal Created!");
+        loadProposals();
+      } catch (err) { alert(err.reason || err.message); }
+    }
+
+    async function castVote(id, support) {
+      try {
+        const tx = await daoContract.vote(id, support);
+        await tx.wait();
+        alert("Vote Recorded!");
+        loadProposals();
+      } catch (err) { alert(err.reason || err.message); }
+    }
+
+    async function execProp(id) {
+      try {
+        const tx = await daoContract.executeProposal(id);
+        await tx.wait();
+        alert("Proposal Executed & Funds Transferred!");
+        connectWallet();
+      } catch (err) { alert(err.reason || err.message); }
+    }
+
+    async function loadProposals() {
+      const count = await daoContract.proposalCount();
+      const list = document.getElementById("proposalsList");
+      list.innerHTML = "";
+      for (let i = 1; i <= count; i++) {
+        const p = await daoContract.proposals(i);
+        const deadlineDate = new Date(Number(p.deadline) * 1000).toLocaleTimeString();
+        list.innerHTML += `
+          <div class="prop-item">
+            <strong>#${i}: ${p.description}</strong> (${p.executed ? "Executed" : "Pending"})<br/>
+            To: ${p.recipient} | Amount: <b>${ethers.formatEther(p.amount)} ETH</b><br/>
+            Yes: ${ethers.formatEther(p.yesVotes)} GOV | No: ${ethers.formatEther(p.noVotes)} GOV | Ends: ${deadlineDate}<br/>
+            <button class="btn-yes" onclick="castVote(${i}, true)">Vote YES</button>
+            <button class="btn-no" onclick="castVote(${i}, false)">Vote NO</button>
+            <button class="btn-exec" onclick="execProp(${i})">Execute</button>
+          </div>`;
+      }
+    }
+  </script>
+</body>
+</html>
